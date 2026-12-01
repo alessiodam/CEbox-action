@@ -9,7 +9,7 @@ import { gzipSync } from "node:zlib";
 import { command, escapeData, list } from "../src/github.mjs";
 import { archiveName, checkRef, checkRepository, parseSums, platformTarget } from "../src/install.mjs";
 import { annotations, counts, outcomeOf, splitLocation, summary } from "../src/report.mjs";
-import { MAX_ROM_BYTES, checkRom, decodeBase64, prepare, unpack, wipe } from "../src/rom.mjs";
+import { MAX_DOWNLOAD_BYTES, MAX_ROM_BYTES, checkRom, decodeBase64, fetchRom, prepare, unpack, wipe } from "../src/rom.mjs";
 import {
   artifactName,
   checkShard,
@@ -188,4 +188,21 @@ test("an encrypted base64 rom is decrypted into a private temporary file", { ski
   const file = /path<<(\S+)\n(.*)\n/.exec(readFileSync(outputs, "utf8"))[2];
   assert.equal(readFileSync(file, "utf8"), "secret rom");
   wipe(file);
+});
+
+test("rom downloads may carry encryption overhead but not more than twice a rom", async () => {
+  const { createServer } = await import("node:http");
+  const server = createServer((request, response) => {
+    const size = request.url === "/encrypted" ? MAX_ROM_BYTES + 89 : MAX_DOWNLOAD_BYTES + 1;
+    response.writeHead(200, { "content-length": size });
+    response.end(Buffer.alloc(size));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    assert.equal((await fetchRom(`${base}/encrypted`)).length, MAX_ROM_BYTES + 89);
+    await assert.rejects(fetchRom(`${base}/huge`), /more than/);
+  } finally {
+    server.close();
+  }
 });

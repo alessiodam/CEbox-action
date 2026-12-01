@@ -20,6 +20,7 @@ import { gunzipSync } from "node:zlib";
 import { ActionError, exportVariable, flag, info, input, mask, setOutput } from "./github.mjs";
 
 export const MAX_ROM_BYTES = 4 * 1024 * 1024;
+export const MAX_DOWNLOAD_BYTES = MAX_ROM_BYTES * 2;
 const WIPE_CHUNK = 64 * 1024;
 const GZIP_MAGIC = [0x1f, 0x8b];
 
@@ -61,7 +62,7 @@ function decrypt(file, passphrase) {
   const result = spawnSync(
     "gpg",
     ["--batch", "--quiet", "--no-tty", "--pinentry-mode", "loopback", "--passphrase-fd", "0", "--decrypt", file],
-    { input: `${passphrase}\n`, maxBuffer: MAX_ROM_BYTES * 2 },
+    { input: `${passphrase}\n`, maxBuffer: MAX_DOWNLOAD_BYTES },
   );
   if (result.error) {
     throw new ActionError(`could not run gpg to decrypt the ROM: ${result.error.message}`);
@@ -91,7 +92,7 @@ function decryptBytes(bytes, passphrase) {
   }
 }
 
-async function fetchRom(url) {
+export async function fetchRom(url) {
   let parsed;
   try {
     parsed = new URL(url);
@@ -106,11 +107,17 @@ async function fetchRom(url) {
   if (!response.ok) {
     throw new ActionError(`downloading the ROM failed with ${response.status}`);
   }
+  const tooLarge = (size) =>
+    new ActionError(`the ROM download is ${size} bytes, more than ${MAX_DOWNLOAD_BYTES} bytes even for an encrypted or compressed ROM`);
   const length = Number(response.headers.get("content-length") ?? 0);
-  if (length > MAX_ROM_BYTES) {
-    throw new ActionError(`the ROM download is ${length} bytes, larger than a ROM`);
+  if (length > MAX_DOWNLOAD_BYTES) {
+    throw tooLarge(length);
   }
-  return Buffer.from(await response.arrayBuffer());
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > MAX_DOWNLOAD_BYTES) {
+    throw tooLarge(bytes.length);
+  }
+  return bytes;
 }
 
 function writePrivate(bytes) {
