@@ -1,0 +1,3 @@
+{"id": "ok", "command": "status"}
+{"id": "bad", "command": "fail"}
+{"id": "shot", "command": "screenshot"}

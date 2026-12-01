@@ -1,0 +1,283 @@
+name: Self test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint and unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check syntax
+        run: for file in src/*.mjs test/*.mjs test/fixtures/*.mjs; do node --check "$file"; done
+
+      - name: Unit tests
+        run: node --test test/units.test.mjs
+
+      - name: Check project rules
+        env:
+          LC_ALL: C.UTF-8
+        run: |
+          if git ls-files -z | xargs -0 grep -InP '\x{2013}|\x{2014}'; then
+            echo "::error::en and em dashes are not allowed"
+            exit 1
+          fi
+
+      - name: Lint workflows
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+        run: |
+          base="https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION"
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          grep " $archive\$" "actionlint_${ACTIONLINT_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "$archive" actionlint
+          ./actionlint -color
+          rm -f actionlint "$archive" "actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+
+  units:
+    name: Unit tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unit tests
+        run: node --test test/units.test.mjs
+
+  fake:
+    name: Action with a fake cebox (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Passing run with a base64 ROM, aliases and a shard
+        id: pass
+        uses: ./
+        env:
+          FAKE_CEBOX_RESULT: pass
+        with:
+          cebox-path: test/fixtures/fake-cebox.mjs
+          rom-base64: ZmFrZSByb20gYnl0ZXM=
+          paths: |
+            test/lua
+          shard: 1/2
+          jobs: "2"
+          timeout: "30"
+          aliases: 192.168.84.1=127.0.0.1, 10.1.2.3=127.0.0.1
+          report-dir: pass-report
+          artifact-name: fake-pass-${{ matrix.os }}
+
+      - name: Check the passing run
+        env:
+          OUTCOME: ${{ steps.pass.outputs.outcome }}
+          PASSED: ${{ steps.pass.outputs.passed }}
+          TOTAL: ${{ steps.pass.outputs.total }}
+          REPORT: ${{ steps.pass.outputs.report-json }}
+          VERSION: ${{ steps.pass.outputs.cebox-version }}
+        run: |
+          test "$OUTCOME" = passed
+          test "$PASSED" = 2
+          test "$TOTAL" = 2
+          test "$VERSION" = 0.0.0-fake
+          node -e '
+            const report = JSON.parse(require("fs").readFileSync(process.env.REPORT, "utf8"));
+            const assert = require("assert");
+            assert.equal(report.rom, "fake rom bytes");
+            assert.equal(report.aliases, "192.168.84.1=127.0.0.1,10.1.2.3=127.0.0.1");
+            for (const flag of ["--shard", "--jobs", "--timeout", "--rom", "--json", "--junit", "--artifacts"]) {
+              assert.ok(report.arguments.includes(flag), flag);
+            }
+            const rom = report.arguments[report.arguments.indexOf("--rom") + 1];
+            assert.ok(!require("fs").existsSync(rom), "the temporary ROM was not wiped");
+          '
+
+      - name: Failing run that keeps going
+        id: fail
+        uses: ./
+        env:
+          FAKE_CEBOX_RESULT: fail
+        with:
+          cebox-path: test/fixtures/fake-cebox.mjs
+          paths: test/lua
+          fail-on-failure: "false"
+          report-dir: fail-report
+          artifacts-dir: fail-artifacts
+          session-script: test/session/failing.jsonl
+          session-fail-on-error: "false"
+          artifact-name: fake-fail-${{ matrix.os }}
+          artifact-retention-days: "1"
+
+      - name: Check the failing run
+        env:
+          OUTCOME: ${{ steps.fail.outputs.outcome }}
+          FAILED: ${{ steps.fail.outputs.failed }}
+          EXIT_CODE: ${{ steps.fail.outputs.exit-code }}
+          ARTIFACT_URL: ${{ steps.fail.outputs.artifact-url }}
+          SESSION: ${{ steps.fail.outputs.session-output }}
+        run: |
+          test "$OUTCOME" = failed
+          test "$FAILED" = 1
+          test "$EXIT_CODE" = 1
+          test -n "$ARTIFACT_URL"
+          test -f fail-artifacts/home/draws/trace.txt
+          test -f fail-report/session-shot.png
+          grep -q '"ok":false' "$SESSION"
+
+      - name: Failing run that fails the step
+        id: strict
+        continue-on-error: true
+        uses: ./
+        env:
+          FAKE_CEBOX_RESULT: fail
+        with:
+          cebox-path: test/fixtures/fake-cebox.mjs
+          report-dir: strict-report
+          upload-artifacts: never
+
+      - name: Configuration error
+        id: usage
+        continue-on-error: true
+        uses: ./
+        env:
+          FAKE_CEBOX_RESULT: usage
+        with:
+          cebox-path: test/fixtures/fake-cebox.mjs
+          report-dir: usage-report
+          upload-artifacts: never
+
+      - name: Invalid inputs are refused
+        id: invalid
+        continue-on-error: true
+        uses: ./
+        with:
+          cebox-path: test/fixtures/fake-cebox.mjs
+          shard: 3/2
+          upload-artifacts: never
+
+      - name: Two ROM sources are refused
+        id: two-roms
+        continue-on-error: true
+        uses: ./
+        with:
+          cebox-path: test/fixtures/fake-cebox.mjs
+          rom-base64: ZmFrZQ==
+          rom-path: README.md
+          upload-artifacts: never
+
+      - name: Check the expected failures
+        env:
+          STRICT: ${{ steps.strict.outcome }}
+          STRICT_OUTCOME: ${{ steps.strict.outputs.outcome }}
+          USAGE: ${{ steps.usage.outcome }}
+          USAGE_OUTCOME: ${{ steps.usage.outputs.outcome }}
+          INVALID: ${{ steps.invalid.outcome }}
+          TWO_ROMS: ${{ steps.two-roms.outcome }}
+        run: |
+          test "$STRICT" = failure
+          test "$STRICT_OUTCOME" = failed
+          test "$USAGE" = failure
+          test "$USAGE_OUTCOME" = error
+          test "$INVALID" = failure
+          test "$TWO_ROMS" = failure
+
+  rom-key:
+    name: Check for the ROM key
+    runs-on: ubuntu-24.04
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - id: check
+        env:
+          CE_ROM_KEY: ${{ secrets.CE_ROM_KEY }}
+        run: |
+          if [ -n "$CE_ROM_KEY" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No CE_ROM_KEY: tests on a real ROM are skipped"
+          fi
+
+  install:
+    name: Install CEbox (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install only
+        id: cebox
+        uses: ./
+        with:
+          run-tests: "false"
+
+      - name: Check the install
+        shell: bash
+        env:
+          CEBOX: ${{ steps.cebox.outputs.cebox-path }}
+          VERSION: ${{ steps.cebox.outputs.cebox-version }}
+        run: |
+          test -n "$VERSION"
+          "$CEBOX" --version
+          cebox --version
+
+  rom:
+    name: Real ROM (${{ matrix.os }})
+    needs: rom-key
+    if: needs.rom-key.outputs.present == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lua tests and a session on a real ROM
+        id: cebox
+        uses: ./
+        with:
+          rom-url: https://portfolio-s3.alessiodam.dev/ti84pce/ce.rom.gpg
+          rom-passphrase: ${{ secrets.CE_ROM_KEY }}
+          paths: test/lua
+          session-script: test/session/smoke.jsonl
+          service: python3 -m http.server 8765 --bind 127.0.0.1
+          wait-for: 127.0.0.1:8765
+          aliases: 192.168.84.1=127.0.0.1
+          upload-artifacts: always
+          artifact-name: real-rom-${{ matrix.os }}
+
+      - name: Check the run
+        env:
+          PASSED: ${{ steps.cebox.outputs.passed }}
+        run: test "$PASSED" = 2

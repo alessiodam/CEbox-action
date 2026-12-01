@@ -1,0 +1,4 @@
+# Opened with the ROM by the action, then:
+{"id": "keys", "command": "press", "arguments": {"keys": ["2", "add", "3", "enter"]}}
+{"id": "text", "command": "screen_text"}
+{"id": "shot", "command": "screenshot"}

@@ -1,0 +1,331 @@
+name: CEbox test
+description: Test TI-84 Plus CE programs headless with the CEbox emulator, with reports, annotations, sharding and failure artifacts
+author: alessiodam
+branding:
+  icon: cpu
+  color: blue
+
+inputs:
+  version:
+    description: CEbox release tag such as v0.2.0, `latest`, or a branch or commit to build from source
+    default: latest
+  repository:
+    description: Repository CEbox is installed from
+    default: alessiodam/CEbox
+  token:
+    description: Token for GitHub API requests and downloads, so they are not rate limited
+    default: ${{ github.token }}
+  install:
+    description: "`auto` downloads a release build and builds from source when there is none, `release` only downloads, `source` always builds"
+    default: auto
+  source-ref:
+    description: Branch or commit built when `version` is `latest` and there is no release build
+    default: main
+  cebox-path:
+    description: Use this cebox binary instead of installing one
+    default: ""
+  cache:
+    description: Cache the installed binary between runs
+    default: "true"
+
+  rom-encrypted:
+    description: Path to the ROM encrypted with `gpg --symmetric` (optionally gzip compressed first), downloaded by an earlier step
+    default: ""
+  rom-passphrase:
+    description: Passphrase that decrypts the ROM (`gpg --symmetric`) from `rom-encrypted`, `rom-url` or `rom-base64`
+    default: ""
+  rom-base64:
+    description: The ROM as base64 (optionally gzip compressed), from an earlier step
+    default: ""
+  rom-path:
+    description: Path to a ROM already on the runner
+    default: ""
+  rom-url:
+    description: URL to download the ROM from. Masked in logs
+    default: ""
+  rom-sha256:
+    description: Expected SHA-256 of the ROM
+    default: ""
+  keep-rom:
+    description: Keep the ROM after the action and export CEBOX_ROM for later steps
+    default: "false"
+
+  run-tests:
+    description: Run `cebox test`. Set to false to only install CEbox, prepare the ROM or run a session script
+    default: "true"
+  working-directory:
+    description: Folder the tests run in
+    default: .
+  paths:
+    description: Test files or folders, separated by spaces or new lines
+    default: .
+  filter:
+    description: Only run tests whose name or file contains this text
+    default: ""
+  jobs:
+    description: Test files run in parallel (default the number of CPU threads)
+    default: ""
+  timeout:
+    description: Wall time limit in seconds for each test (cebox default 60)
+    default: ""
+  shard:
+    description: Run one part of the suite, INDEX/COUNT such as 2/4, for a matrix
+    default: ""
+  aliases:
+    description: NAT aliases GUEST=HOST, separated by commas or new lines, so programs reach services on the runner at fixed addresses
+    default: ""
+  args:
+    description: Extra arguments for `cebox test`
+    default: ""
+  report-dir:
+    description: Where report.json, junit.xml and session output are written
+    default: cebox-report
+  artifacts-dir:
+    description: Where failing tests save screenshots, states and traces
+    default: cebox-artifacts
+  fail-on-failure:
+    description: Fail the step when a test fails
+    default: "true"
+
+  service:
+    description: Shell command started in the background before the tests, for example a test server
+    default: ""
+  wait-for:
+    description: host:port pairs that must accept connections before the tests start
+    default: ""
+  wait-timeout:
+    description: Seconds to wait for `wait-for`
+    default: "60"
+
+  session-script:
+    description: JSON lines file run through `cebox serve` after the tests; screenshots in the answers are saved as PNG files
+    default: ""
+  session-open-rom:
+    description: Open the ROM first when the session script has no `open` request
+    default: "true"
+  session-fail-on-error:
+    description: Fail when a session request answers ok false
+    default: "true"
+
+  upload-artifacts:
+    description: "`on-failure`, `always` or `never`"
+    default: on-failure
+  artifact-name:
+    description: Name of the uploaded artifact. A shard adds -INDEX-of-COUNT
+    default: cebox-results
+  artifact-retention-days:
+    description: Days to keep the artifact, 0 for the repository default
+    default: "0"
+  summary:
+    description: Write a job summary
+    default: "true"
+  annotations:
+    description: Annotate failing test lines
+    default: "true"
+
+outputs:
+  outcome:
+    description: "`passed`, `failed`, `error` or `skipped`"
+    value: ${{ steps.report.outputs.outcome }}
+  exit-code:
+    description: Exit code of cebox test
+    value: ${{ steps.test.outputs.exit-code }}
+  total:
+    description: Number of tests
+    value: ${{ steps.report.outputs.total }}
+  passed:
+    description: Tests that passed
+    value: ${{ steps.report.outputs.passed }}
+  failed:
+    description: Tests with a failed assertion
+    value: ${{ steps.report.outputs.failed }}
+  errors:
+    description: Tests that errored or timed out
+    value: ${{ steps.report.outputs.errors }}
+  skipped:
+    description: Skipped tests
+    value: ${{ steps.report.outputs.skipped }}
+  duration-ms:
+    description: Wall time of the run
+    value: ${{ steps.report.outputs.duration-ms }}
+  report-json:
+    description: Path of the JSON report
+    value: ${{ steps.test.outputs.report-json }}
+  report-junit:
+    description: Path of the JUnit XML report
+    value: ${{ steps.test.outputs.report-junit }}
+  artifacts-dir:
+    description: Path of the failure artifacts
+    value: ${{ steps.test.outputs.artifacts-dir }}
+  artifact-url:
+    description: URL of the uploaded artifact
+    value: ${{ steps.upload.outputs.artifact-url }}
+  session-output:
+    description: Path of the session answers
+    value: ${{ steps.session.outputs.session-output }}
+  cebox-path:
+    description: Path of the cebox binary
+    value: ${{ steps.install.outputs.path }}
+  cebox-version:
+    description: Version of cebox
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Plan the CEbox install
+      id: plan
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" plan
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_INSTALL: ${{ inputs.install }}
+        INPUT_SOURCE_REF: ${{ inputs.source-ref }}
+        INPUT_CEBOX_PATH: ${{ inputs.cebox-path }}
+
+    - name: Restore CEbox from the cache
+      if: inputs.cache == 'true' && steps.plan.outputs.cache-key != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.plan.outputs.install-dir }}
+        key: ${{ steps.plan.outputs.cache-key }}
+
+    - name: Install CEbox
+      id: install
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" install
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_CEBOX_PATH: ${{ inputs.cebox-path }}
+        PLAN_KIND: ${{ steps.plan.outputs.kind }}
+        PLAN_INSTALL_DIR: ${{ steps.plan.outputs.install-dir }}
+        PLAN_ARCHIVE_URL: ${{ steps.plan.outputs.archive-url }}
+        PLAN_SUMS_URL: ${{ steps.plan.outputs.sums-url }}
+        PLAN_SHA: ${{ steps.plan.outputs.sha }}
+
+    - name: Prepare the ROM
+      id: rom
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" rom
+      env:
+        INPUT_ROM_BASE64: ${{ inputs.rom-base64 }}
+        INPUT_ROM_ENCRYPTED: ${{ inputs.rom-encrypted }}
+        INPUT_ROM_PASSPHRASE: ${{ inputs.rom-passphrase }}
+        INPUT_ROM_PATH: ${{ inputs.rom-path }}
+        INPUT_ROM_URL: ${{ inputs.rom-url }}
+        INPUT_ROM_SHA256: ${{ inputs.rom-sha256 }}
+        INPUT_KEEP_ROM: ${{ inputs.keep-rom }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+
+    - name: Start the service
+      id: service
+      if: inputs.service != '' || inputs.wait-for != ''
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" service
+      env:
+        INPUT_SERVICE: ${{ inputs.service }}
+        INPUT_WAIT_FOR: ${{ inputs.wait-for }}
+        INPUT_WAIT_TIMEOUT: ${{ inputs.wait-timeout }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_REPORT_DIR: ${{ inputs.report-dir }}
+
+    - name: Run the tests
+      id: test
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" test
+      env:
+        CEBOX_PATH: ${{ steps.install.outputs.path }}
+        ROM_PATH: ${{ steps.rom.outputs.path }}
+        INPUT_RUN_TESTS: ${{ inputs.run-tests }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_FILTER: ${{ inputs.filter }}
+        INPUT_JOBS: ${{ inputs.jobs }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_SHARD: ${{ inputs.shard }}
+        INPUT_ALIASES: ${{ inputs.aliases }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_REPORT_DIR: ${{ inputs.report-dir }}
+        INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
+        INPUT_ARTIFACT_NAME: ${{ inputs.artifact-name }}
+
+    - name: Run the session script
+      id: session
+      if: inputs.session-script != ''
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" session
+      env:
+        CEBOX_PATH: ${{ steps.install.outputs.path }}
+        ROM_PATH: ${{ steps.rom.outputs.path }}
+        INPUT_SESSION_SCRIPT: ${{ inputs.session-script }}
+        INPUT_SESSION_OPEN_ROM: ${{ inputs.session-open-rom }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_REPORT_DIR: ${{ inputs.report-dir }}
+
+    - name: Report
+      id: report
+      if: always() && steps.test.outcome == 'success'
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" report
+      env:
+        EXIT_CODE: ${{ steps.test.outputs.exit-code }}
+        CEBOX_VERSION: ${{ steps.install.outputs.version }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        INPUT_REPORT_DIR: ${{ inputs.report-dir }}
+        INPUT_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
+        INPUT_SHARD: ${{ inputs.shard }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+
+    - name: Stop the service and wipe the ROM
+      if: always()
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" cleanup
+      env:
+        SERVICE_PID: ${{ steps.service.outputs.pid }}
+        ROM_PATH: ${{ steps.rom.outputs.path }}
+        ROM_TEMPORARY: ${{ inputs.keep-rom != 'true' && steps.rom.outputs.temporary || 'false' }}
+
+    - name: Upload the results
+      id: upload
+      if: >-
+        always() && steps.test.outputs.report-dir != '' && inputs.upload-artifacts != 'never' &&
+        (inputs.upload-artifacts == 'always' || steps.test.outputs.exit-code != '0' ||
+        steps.session.outputs.session-failures > 0 || steps.report.outcome == 'failure')
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.test.outputs.artifact-name }}
+        path: |
+          ${{ steps.test.outputs.artifacts-dir }}
+          ${{ steps.test.outputs.report-dir }}
+        retention-days: ${{ inputs.artifact-retention-days }}
+        if-no-files-found: ignore
+        overwrite: true
+
+    - name: Check the result
+      if: always() && steps.test.outcome == 'success'
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.test.outputs.exit-code }}
+        FAIL_ON_FAILURE: ${{ inputs.fail-on-failure }}
+        SESSION_FAILURES: ${{ steps.session.outputs.session-failures }}
+        SESSION_FAIL: ${{ inputs.session-fail-on-error }}
+      run: |
+        status=0
+        if [ -n "$EXIT_CODE" ] && [ "$EXIT_CODE" != 0 ]; then
+          if [ "$EXIT_CODE" != 1 ]; then
+            echo "::error title=CEbox action::cebox test exited with code $EXIT_CODE, a configuration problem"
+            status=1
+          elif [ "$FAIL_ON_FAILURE" = true ]; then
+            echo "::error title=CEbox action::tests failed"
+            status=1
+          fi
+        fi
+        if [ "${SESSION_FAILURES:-0}" != 0 ] && [ "$SESSION_FAIL" = true ]; then
+          echo "::error title=CEbox action::$SESSION_FAILURES session requests failed"
+          status=1
+        fi
+        exit "$status"
