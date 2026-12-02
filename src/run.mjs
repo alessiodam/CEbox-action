@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import net from "node:net";
 import path from "node:path";
 
-import { ActionError, choice, exportVariable, flag, info, input, list, setOutput } from "./github.mjs";
+import { ActionError, exportVariable, flag, info, input, list, setOutput } from "./github.mjs";
 
 const POLL_MS = 500;
 const SHARD = /^([1-9][0-9]*)\/([1-9][0-9]*)$/;
@@ -261,9 +261,8 @@ export async function session() {
     throw new ActionError(`session-script ${script} does not exist`);
   }
   const requests = sessionRequests(readFileSync(file, "utf8"), process.env.ROM_PATH, flag("session-open-rom", true));
-  const protocol = choice("session-protocol", "serve", ["serve"]);
   mkdirSync(paths.reports, { recursive: true });
-  const result = spawnSync(cebox(), [protocol], {
+  const result = spawnSync(cebox(), ["serve"], {
     cwd: paths.base,
     input: requests.map((request) => JSON.stringify(request)).join("\n") + "\n",
     encoding: "utf8",
@@ -271,7 +270,7 @@ export async function session() {
     env: process.env,
   });
   if (result.error) {
-    throw new ActionError(`could not run cebox ${protocol}: ${result.error.message}`);
+    throw new ActionError(`could not run cebox serve: ${result.error.message}`);
   }
   writeFileSync(paths.session, result.stdout);
   const images = saveSessionImages(result.stdout, paths.reports);

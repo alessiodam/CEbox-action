@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { ActionError, addPath, choice, group, info, input, setOutput } from "./github.mjs";
+import { ActionError, addPath, choice, flag, group, info, input, setOutput } from "./github.mjs";
 
 const API = "https://api.github.com";
 const ATTEMPTS = 3;
@@ -114,7 +114,21 @@ function denied(repository) {
   );
 }
 
+export const FLAGS = {
+  cache: true,
+  "keep-rom": false,
+  "run-tests": true,
+  "fail-on-failure": true,
+  "session-open-rom": true,
+  "session-fail-on-error": true,
+  summary: true,
+  annotations: true,
+};
+
 export async function plan() {
+  for (const [name, fallback] of Object.entries(FLAGS)) {
+    setOutput(name, flag(name, fallback));
+  }
   const repository = checkRepository(input("repository", "alessiodam/CEbox"));
   const version = checkRef(input("version", "latest"));
   const mode = choice("install", "auto", ["auto", "release", "source"]);

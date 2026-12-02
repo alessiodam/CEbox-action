@@ -184,9 +184,17 @@ runs:
         INPUT_INSTALL: ${{ inputs.install }}
         INPUT_SOURCE_REF: ${{ inputs.source-ref }}
         INPUT_CEBOX_PATH: ${{ inputs.cebox-path }}
+        INPUT_CACHE: ${{ inputs.cache }}
+        INPUT_KEEP_ROM: ${{ inputs.keep-rom }}
+        INPUT_RUN_TESTS: ${{ inputs.run-tests }}
+        INPUT_FAIL_ON_FAILURE: ${{ inputs.fail-on-failure }}
+        INPUT_SESSION_OPEN_ROM: ${{ inputs.session-open-rom }}
+        INPUT_SESSION_FAIL_ON_ERROR: ${{ inputs.session-fail-on-error }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
 
     - name: Restore CEbox from the cache
-      if: inputs.cache == 'true' && steps.plan.outputs.cache-key != ''
+      if: steps.plan.outputs.cache == 'true' && steps.plan.outputs.cache-key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.plan.outputs.install-dir }}
@@ -287,13 +295,13 @@ runs:
       env:
         SERVICE_PID: ${{ steps.service.outputs.pid }}
         ROM_PATH: ${{ steps.rom.outputs.path }}
-        ROM_TEMPORARY: ${{ inputs.keep-rom != 'true' && steps.rom.outputs.temporary || 'false' }}
+        ROM_TEMPORARY: ${{ steps.plan.outputs.keep-rom != 'true' && steps.rom.outputs.temporary || 'false' }}
 
     - name: Upload the results
       id: upload
       if: >-
         always() && steps.test.outputs.report-dir != '' && inputs.upload-artifacts != 'never' &&
-        (inputs.upload-artifacts == 'always' || steps.test.outputs.exit-code != '0' ||
+        (inputs.upload-artifacts == 'always' || (steps.test.outputs.exit-code != '' && steps.test.outputs.exit-code != '0') ||
         steps.session.outputs.session-failures > 0 || steps.report.outcome == 'failure')
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -310,9 +318,9 @@ runs:
       shell: bash
       env:
         EXIT_CODE: ${{ steps.test.outputs.exit-code }}
-        FAIL_ON_FAILURE: ${{ inputs.fail-on-failure }}
+        FAIL_ON_FAILURE: ${{ steps.plan.outputs.fail-on-failure }}
         SESSION_FAILURES: ${{ steps.session.outputs.session-failures }}
-        SESSION_FAIL: ${{ inputs.session-fail-on-error }}
+        SESSION_FAIL: ${{ steps.plan.outputs.session-fail-on-error }}
       run: |
         status=0
         if [ -n "$EXIT_CODE" ] && [ "$EXIT_CODE" != 0 ]; then

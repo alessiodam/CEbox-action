@@ -19,6 +19,7 @@ import { gunzipSync } from "node:zlib";
 
 import { ActionError, exportVariable, flag, info, input, mask, setOutput } from "./github.mjs";
 
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 export const MAX_ROM_BYTES = 4 * 1024 * 1024;
 export const MAX_DOWNLOAD_BYTES = MAX_ROM_BYTES * 2;
 const WIPE_CHUNK = 64 * 1024;
@@ -99,8 +100,9 @@ export async function fetchRom(url) {
   } catch {
     throw new ActionError("rom-url is not a valid URL");
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new ActionError("rom-url must use https");
+  const loopback = LOOPBACK_HOSTS.includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
+    throw new ActionError("rom-url must use https, or http to localhost");
   }
   const headers = { "user-agent": "cebox-action" };
   const response = await fetch(parsed, { headers });

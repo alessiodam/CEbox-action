@@ -7,7 +7,7 @@ import test from "node:test";
 import { gzipSync } from "node:zlib";
 
 import { command, escapeData, list } from "../src/github.mjs";
-import { archiveName, checkRef, checkRepository, parseSums, platformTarget } from "../src/install.mjs";
+import { archiveName, checkRef, checkRepository, parseSums, plan, platformTarget } from "../src/install.mjs";
 import { annotations, counts, outcomeOf, splitLocation, summary } from "../src/report.mjs";
 import { MAX_DOWNLOAD_BYTES, MAX_ROM_BYTES, checkRom, decodeBase64, fetchRom, prepare, unpack, wipe } from "../src/rom.mjs";
 import {
@@ -205,4 +205,36 @@ test("rom downloads may carry encryption overhead but not more than twice a rom"
   } finally {
     server.close();
   }
+});
+
+test("rom urls must use https except on the local machine", async () => {
+  await assert.rejects(fetchRom("http://example.com/ce.rom.gpg"), /must use https/);
+  await assert.rejects(fetchRom("ftp://127.0.0.1/ce.rom"), /must use https/);
+});
+
+test("plan normalizes boolean inputs so the workflow steps see true or false", async () => {
+  const outputs = path.join(mkdtempSync(path.join(tmpdir(), "cebox-plan-")), "outputs");
+  writeFileSync(outputs, "");
+  const saved = { ...process.env };
+  Object.assign(process.env, {
+    GITHUB_OUTPUT: outputs,
+    INPUT_CEBOX_PATH: "/usr/bin/cebox",
+    INPUT_KEEP_ROM: "Yes",
+    INPUT_FAIL_ON_FAILURE: "on",
+    INPUT_CACHE: "0",
+  });
+  try {
+    await plan();
+    process.env.INPUT_SUMMARY = "maybe";
+    await assert.rejects(plan(), /summary must be true or false/);
+  } finally {
+    process.env = saved;
+  }
+  const values = Object.fromEntries(
+    [...readFileSync(outputs, "utf8").matchAll(/^(\S+)<<(\S+)\n(.*)\n\2$/gm)].map((match) => [match[1], match[3]]),
+  );
+  assert.equal(values["keep-rom"], "true");
+  assert.equal(values["fail-on-failure"], "true");
+  assert.equal(values.cache, "false");
+  assert.equal(values["session-fail-on-error"], "true");
 });

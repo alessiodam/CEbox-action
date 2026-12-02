@@ -213,7 +213,7 @@ Download the artifact. Each failing test has `screenshot.png`, `trace.txt` (regi
 - The ROM is never printed. Downloads and decryption happen in Node without a shell, the file is created with mode 600 in a fresh folder under `RUNNER_TEMP` and overwritten with random bytes before it is deleted.
 - Release archives are checked against the release's `SHA256SUMS` before they are unpacked.
 - Inputs that reach URLs or command lines (repository, version, shard, aliases, endpoints) are validated first, and commands get argument lists, not shell strings. `service` is the exception on purpose: it is a shell command you write.
-- Pin the action to a full commit SHA if your policy requires it; `v1` moves with compatible releases.
+- Pin the action to a full commit SHA if your policy requires it; `v0` moves with compatible releases.
 
 ## Requirements
 
